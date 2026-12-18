@@ -6,12 +6,14 @@ An empty/blocked/unparseable page never clears the server's fail-closed gate.
 import getpass
 import json
 import sys
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 
 URL = "https://sa.investing.com/economic-calendar"
-ENDPOINT = "https://azzam-auto-api-gf2s.onrender.com/bridge/calendar"
+ENDPOINT = "https://azzam-auto-api-gf2s.onrender.com/bridge/investing-calendar"
 
 EXTRACT_JS = r"""
 () => {
@@ -112,17 +114,13 @@ EXTRACT_JS = r"""
 }
 """
 
-def main():
-    print("AZZAM_AUTO - قارئ التقويم الاقتصادي")
-    token = getpass.getpass("أدخل BRIDGE_TOKEN (لن يظهر أثناء الكتابة): ").strip()
-    if not token:
-        print("لم يتم إدخال الرمز؛ تم الإلغاء.")
-        return 2
+
+def fetch_and_send(token):
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
         print("Playwright غير مثبت. شغّل RUN_INVESTING_READER.bat أولاً.")
-        return 2
+        return False
 
     try:
         with sync_playwright() as p:
@@ -136,7 +134,7 @@ def main():
                 browser.close()
     except Exception as exc:
         print("تعذر فتح التقويم:", str(exc))
-        return 1
+        return False
 
     events = result.get("events", [])
     print("عنوان الصفحة:", result.get("title", ""))
@@ -145,17 +143,54 @@ def main():
     print("أحداث مؤرخة ومصنفة:", len(events))
     print("صفوف تأثيرها غير معروف:", result.get("unknownImpact", 0))
 
-    # Fail closed if the page is empty, event dates are missing, or any
-    # event-like row has an unrecognized impact level.
+    # Never submit an empty, blocked, or partly-unclassified calendar snapshot.
     if not events or result.get("unknownImpact", 0) > 0:
         print("لم تُرسل بيانات: الصفحة فارغة أو بعض الأحداث/التأثيرات غير قابلة للتحقق.")
-        print("حماية الأخبار في AZZAM_AUTO لم تتغير.")
-        return 1
+        print("حماية الأخبار في AZZAM_AUTO تبقى fail-closed.")
+        return False
+
+    # Build the coverage window only from dates actually present in the
+    # scraped calendar rows. If the visible calendar does not cover now,
+    # do not claim coverage and do not update the server.
+    riyadh = ZoneInfo("Asia/Riyadh")
+    parsed_times = []
+    normalized_events = []
+    try:
+        for event in events:
+            dt = datetime.fromisoformat(str(event["time"]).replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                raise ValueError("event time is missing timezone")
+            dt_riyadh = dt.astimezone(riyadh)
+            parsed_times.append(dt_riyadh)
+            normalized_events.append({
+                "title": str(event["title"])[:180],
+                "country": str(event.get("country", ""))[:12],
+                "impact": event["impact"],
+                "time": dt.astimezone(timezone.utc).isoformat()
+            })
+    except Exception as exc:
+        print("تعذر التحقق من تواريخ الأحداث:", str(exc))
+        print("حماية الأخبار لم تتغير.")
+        return False
+
+    first_day = min(x.date() for x in parsed_times)
+    last_day = max(x.date() for x in parsed_times)
+    coverage_start = datetime.combine(first_day, datetime.min.time(), tzinfo=riyadh)
+    coverage_end = datetime.combine(last_day + timedelta(days=1), datetime.min.time(), tzinfo=riyadh)
+    now_riyadh = datetime.now(riyadh)
+
+    if not (coverage_start <= now_riyadh <= coverage_end):
+        print("لم تُرسل البيانات: نطاق التواريخ الظاهر في التقويم لا يثبت تغطية الوقت الحالي.")
+        print("نطاق التقويم:", coverage_start.isoformat(), "إلى", coverage_end.isoformat())
+        print("حماية الأخبار لم تتغير.")
+        return False
 
     payload = {
         "source": "investing.com",
         "fetched_at": datetime.now(timezone.utc).isoformat(),
-        "events": events
+        "coverage_start": coverage_start.isoformat(),
+        "coverage_end": coverage_end.isoformat(),
+        "events": normalized_events
     }
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = Request(ENDPOINT, data=data, headers={
@@ -167,15 +202,36 @@ def main():
             body = response.read().decode("utf-8", "replace")
             print("استجابة الخادم:", response.status)
             print(body[:2000])
+            return 200 <= response.status < 300
     except HTTPError as exc:
         print("رفض الخادم الطلب:", exc.code, exc.read().decode("utf-8", "replace")[:1200])
-        return 1
+        return False
     except (URLError, TimeoutError) as exc:
         print("تعذر الاتصال بالخادم:", str(exc))
-        return 1
+        return False
 
-    print("تم إرسال تقويم مؤرخ ومصنف. الخادم وحده يحدد حالة الحماية.")
-    return 0
+
+def main():
+    print("AZZAM_AUTO - قارئ تقويم Investing.com المحلي")
+    token = getpass.getpass("أدخل BRIDGE_TOKEN (لن يظهر أثناء الكتابة): ").strip()
+    if not token:
+        print("لم يتم إدخال الرمز؛ تم الإلغاء.")
+        return 2
+
+    print("بدأ القارئ. سيحدّث التقويم كل 5 دقائق. أوقفه باستخدام Ctrl+C.")
+    while True:
+        try:
+            print("\\n[" + datetime.now().astimezone().isoformat(timespec="seconds") + "] فحص التقويم...")
+            fetch_and_send(token)
+            print("موعد الفحص التالي بعد 300 ثانية.")
+            time.sleep(300)
+        except KeyboardInterrupt:
+            print("\\nتم إيقاف قارئ التقويم.")
+            return 0
+        except Exception as exc:
+            print("خطأ غير متوقع؛ الحماية تبقى fail-closed:", str(exc))
+            time.sleep(300)
+
 
 if __name__ == "__main__":
     sys.exit(main())
