@@ -14,10 +14,11 @@ if errorlevel 1 (
   exit /b 1
 )
 
-echo Updating the calendar reader...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/azzam774169177-jpg/AZZAM_INVESTING_FILES/main/investing_calendar_reader.py' -OutFile '%~dp0investing_calendar_reader.py'"
-if errorlevel 1 (
-  echo Could not download the latest reader. Check the internet connection.
+if not exist "%~dp0investing_calendar_reader.py" (
+  echo Missing investing_calendar_reader.py
+  echo Open the private GitHub file page and download the script into this folder:
+  echo https://github.com/azzam774169177-jpg/AZZAM_INVESTING_FILES/blob/main/investing_calendar_reader.py
+  start "" "https://github.com/azzam774169177-jpg/AZZAM_INVESTING_FILES/blob/main/investing_calendar_reader.py"
   pause
   exit /b 1
 )
