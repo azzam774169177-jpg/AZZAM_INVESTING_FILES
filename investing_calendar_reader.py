@@ -117,7 +117,7 @@ EXTRACT_JS = r"""
 
 
 def open_investing_page(playwright):
-    # Reuse the signed-in Microsoft Edge Default profile on this Windows VPS.
+    # Reuse the last-used signed-in Microsoft Edge profile on this Windows VPS.
     local_app_data = os.environ.get("LOCALAPPDATA")
     if not local_app_data:
         raise RuntimeError("LOCALAPPDATA is unavailable; run this script from the VPS Windows desktop session.")
