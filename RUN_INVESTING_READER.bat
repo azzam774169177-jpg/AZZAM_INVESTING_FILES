@@ -30,7 +30,7 @@ if errorlevel 1 (
 )
 
 echo Checking Microsoft Edge installation...
-echo The reader will reuse the existing Windows Edge Default profile.
+echo The reader will reuse the last-used Windows Edge profile.
 
 echo.
 echo Starting updated reader...
