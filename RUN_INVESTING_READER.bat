@@ -1,10 +1,10 @@
 @echo off
 chcp 65001 >nul
-title AZZAM_AUTO - Investing Calendar Reader
+title AZZAM ECONOMIC CALENDAR
 cd /d "%~dp0"
 
 echo ==========================================
-echo   AZZAM_AUTO - Investing Calendar Reader
+echo   AZZAM ECONOMIC CALENDAR
 echo ==========================================
 
 py -3 --version >nul 2>&1
