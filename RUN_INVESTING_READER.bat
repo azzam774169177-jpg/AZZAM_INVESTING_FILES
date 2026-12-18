@@ -7,9 +7,9 @@ echo ==========================================
 echo   AZZAM ECONOMIC CALENDAR
 echo ==========================================
 
-py -3 --version >nul 2>&1
+py -3 -c "import sys; raise SystemExit(sys.version_info < (3, 11))" >nul 2>&1
 if errorlevel 1 (
-  echo Python 3 is required. Install Python 3.11+ and enable Add Python to PATH.
+  echo Python 3.11 or newer is required. Install it and enable the Python Launcher.
   pause
   exit /b 1
 )
