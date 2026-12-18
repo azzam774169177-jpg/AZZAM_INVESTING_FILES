@@ -7,6 +7,7 @@ import getpass
 import json
 import sys
 import time
+import os
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from urllib.request import Request, urlopen
@@ -115,25 +116,31 @@ EXTRACT_JS = r"""
 """
 
 
-def fetch_and_send(token):
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError:
-        print("Playwright غير مثبت. شغّل RUN_INVESTING_READER.bat أولاً.")
-        return False
+def open_investing_page(playwright):
+    # Reuse the signed-in Microsoft Edge Default profile on this Windows VPS.
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if not local_app_data:
+        raise RuntimeError("LOCALAPPDATA is unavailable; run this script from the VPS Windows desktop session.")
+    user_data_dir = os.path.join(local_app_data, "Microsoft", "Edge", "User Data")
+    context = playwright.chromium.launch_persistent_context(
+        user_data_dir=user_data_dir,
+        channel="msedge",
+        headless=True,
+        args=["--profile-directory=Default"],
+        locale="en-US",
+        timezone_id="Asia/Riyadh",
+    )
+    page = context.pages[0] if context.pages else context.new_page()
+    return context, page
 
+
+def fetch_and_send(page, token):
     try:
-        with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            page = browser.new_page(locale="en-US", timezone_id="Asia/Riyadh")
-            try:
-                page.goto(URL, wait_until="domcontentloaded", timeout=60000)
-                page.wait_for_timeout(9000)
-                result = page.evaluate(EXTRACT_JS)
-            finally:
-                browser.close()
+        page.goto(URL, wait_until="domcontentloaded", timeout=60000)
+        page.wait_for_timeout(9000)
+        result = page.evaluate(EXTRACT_JS)
     except Exception as exc:
-        print("تعذر فتح التقويم:", str(exc))
+        print("تعذر قراءة تقويم Investing.com:", str(exc))
         return False
 
     events = result.get("events", [])
@@ -143,15 +150,12 @@ def fetch_and_send(token):
     print("أحداث مؤرخة ومصنفة:", len(events))
     print("صفوف تأثيرها غير معروف:", result.get("unknownImpact", 0))
 
-    # Never submit an empty, blocked, or partly-unclassified calendar snapshot.
+    # Never send a blocked, empty, or partly unclassified page as a clean calendar.
     if not events or result.get("unknownImpact", 0) > 0:
         print("لم تُرسل بيانات: الصفحة فارغة أو بعض الأحداث/التأثيرات غير قابلة للتحقق.")
         print("حماية الأخبار في AZZAM_AUTO تبقى fail-closed.")
         return False
 
-    # Build the coverage window only from dates actually present in the
-    # scraped calendar rows. If the visible calendar does not cover now,
-    # do not claim coverage and do not update the server.
     riyadh = ZoneInfo("Asia/Riyadh")
     parsed_times = []
     normalized_events = []
@@ -166,22 +170,23 @@ def fetch_and_send(token):
                 "title": str(event["title"])[:180],
                 "country": str(event.get("country", ""))[:12],
                 "impact": event["impact"],
-                "time": dt.astimezone(timezone.utc).isoformat()
+                "time": dt.astimezone(timezone.utc).isoformat(),
             })
     except Exception as exc:
         print("تعذر التحقق من تواريخ الأحداث:", str(exc))
         print("حماية الأخبار لم تتغير.")
         return False
 
+    # Coverage is bounded by the actual dates returned by the calendar rows.
+    # If those dates do not span the current moment, do not claim coverage.
     first_day = min(x.date() for x in parsed_times)
     last_day = max(x.date() for x in parsed_times)
     coverage_start = datetime.combine(first_day, datetime.min.time(), tzinfo=riyadh)
     coverage_end = datetime.combine(last_day + timedelta(days=1), datetime.min.time(), tzinfo=riyadh)
     now_riyadh = datetime.now(riyadh)
-
     if not (coverage_start <= now_riyadh <= coverage_end):
-        print("لم تُرسل البيانات: نطاق التواريخ الظاهر في التقويم لا يثبت تغطية الوقت الحالي.")
-        print("نطاق التقويم:", coverage_start.isoformat(), "إلى", coverage_end.isoformat())
+        print("لم تُرسل البيانات: التواريخ المستخرجة لا تثبت تغطية الوقت الحالي.")
+        print("نطاق الأحداث:", coverage_start.isoformat(), "إلى", coverage_end.isoformat())
         print("حماية الأخبار لم تتغير.")
         return False
 
@@ -190,12 +195,12 @@ def fetch_and_send(token):
         "fetched_at": datetime.now(timezone.utc).isoformat(),
         "coverage_start": coverage_start.isoformat(),
         "coverage_end": coverage_end.isoformat(),
-        "events": normalized_events
+        "events": normalized_events,
     }
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = Request(ENDPOINT, data=data, headers={
         "Content-Type": "application/json",
-        "Authorization": "Bearer " + token
+        "Authorization": "Bearer " + token,
     }, method="POST")
     try:
         with urlopen(req, timeout=30) as response:
@@ -212,25 +217,44 @@ def fetch_and_send(token):
 
 
 def main():
-    print("AZZAM_AUTO - قارئ تقويم Investing.com المحلي")
+    print("AZZAM ECONOMIC CALENDAR — قارئ Investing.com")
     token = getpass.getpass("أدخل BRIDGE_TOKEN (لن يظهر أثناء الكتابة): ").strip()
     if not token:
         print("لم يتم إدخال الرمز؛ تم الإلغاء.")
         return 2
 
-    print("بدأ القارئ. سيحدّث التقويم كل 5 دقائق. أوقفه باستخدام Ctrl+C.")
-    while True:
-        try:
-            print("\n[" + datetime.now().astimezone().isoformat(timespec="seconds") + "] فحص التقويم...")
-            fetch_and_send(token)
-            print("موعد الفحص التالي بعد 300 ثانية.")
-            time.sleep(300)
-        except KeyboardInterrupt:
-            print("\nتم إيقاف قارئ التقويم.")
-            return 0
-        except Exception as exc:
-            print("خطأ غير متوقع؛ الحماية تبقى fail-closed:", str(exc))
-            time.sleep(300)
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        print("Playwright غير مثبت. شغّل RUN_INVESTING_READER.bat أولاً.")
+        return 2
+
+    try:
+        with sync_playwright() as p:
+            try:
+                context, page = open_investing_page(p)
+            except Exception as exc:
+                print("تعذر فتح Edge بملف المستخدم الحالي:", str(exc))
+                print("أغلق جميع نوافذ Microsoft Edge ثم شغّل القارئ مجدداً.")
+                print("لن يتم إنشاء ملف دخول جديد أو طلب كلمة مرور Investing.com.")
+                return 1
+
+            print("تم فتح Edge باستخدام ملف Default الحالي.")
+            print("بدأ التحديث كل 5 دقائق. أوقفه باستخدام Ctrl+C.")
+            try:
+                while True:
+                    print("\n[" + datetime.now().astimezone().isoformat(timespec="seconds") + "] فحص التقويم...")
+                    fetch_and_send(page, token)
+                    print("موعد الفحص التالي بعد 300 ثانية.")
+                    time.sleep(300)
+            except KeyboardInterrupt:
+                print("\nتم إيقاف قارئ التقويم.")
+                return 0
+            finally:
+                context.close()
+    except Exception as exc:
+        print("توقف القارئ؛ الحماية تبقى fail-closed:", str(exc))
+        return 1
 
 
 if __name__ == "__main__":
