@@ -132,7 +132,7 @@ def open_investing_page(playwright):
     context = playwright.chromium.launch_persistent_context(
         user_data_dir=user_data_dir,
         channel="msedge",
-        headless=True,
+        headless=False,
         args=["--profile-directory=" + profile_name],
         locale="en-US",
         timezone_id="Asia/Riyadh",
