@@ -29,9 +29,8 @@ if errorlevel 1 (
   if errorlevel 1 goto failed
 )
 
-echo Checking Chromium...
-py -3 -m playwright install chromium
-if errorlevel 1 goto failed
+echo Checking Microsoft Edge installation...
+echo The reader will reuse the existing Windows Edge Default profile.
 
 echo.
 echo Starting updated reader...
