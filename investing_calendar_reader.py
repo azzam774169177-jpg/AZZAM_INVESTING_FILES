@@ -8,6 +8,7 @@ import json
 import sys
 import time
 import os
+import shutil
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from urllib.request import Request, urlopen
@@ -117,20 +118,46 @@ EXTRACT_JS = r"""
 
 
 def open_investing_page(playwright):
-    # Reuse the last-used signed-in Microsoft Edge profile on this Windows VPS.
+    # Edge forbids remote debugging against its normal User Data directory.
+    # Seed a dedicated automation profile from the last-used Windows profile,
+    # then keep that automation copy persistent so its cookies remain available.
     local_app_data = os.environ.get("LOCALAPPDATA")
     if not local_app_data:
         raise RuntimeError("LOCALAPPDATA is unavailable; run this script from the VPS Windows desktop session.")
-    user_data_dir = os.path.join(local_app_data, "Microsoft", "Edge", "User Data")
-    local_state_path = os.path.join(user_data_dir, "Local State")
+
+    source_dir = os.path.join(local_app_data, "Microsoft", "Edge", "User Data")
+    local_state_path = os.path.join(source_dir, "Local State")
     profile_name = "Default"
     try:
         with open(local_state_path, "r", encoding="utf-8") as state_file:
             profile_name = json.load(state_file).get("profile", {}).get("last_used", "Default")
     except (OSError, ValueError, TypeError):
         pass
+
+    automation_dir = os.path.join(local_app_data, "AZZAM_Edge_Automation_Profile")
+    target_profile = os.path.join(automation_dir, profile_name)
+    if not os.path.isdir(automation_dir):
+        os.makedirs(automation_dir, exist_ok=True)
+        if not os.path.isfile(local_state_path):
+            raise RuntimeError("Original Edge Local State file was not found.")
+        shutil.copy2(local_state_path, os.path.join(automation_dir, "Local State"))
+        source_profile = os.path.join(source_dir, profile_name)
+        if not os.path.isdir(source_profile):
+            raise RuntimeError("Last-used Edge profile folder was not found: " + profile_name)
+        ignored = shutil.ignore_patterns(
+            "Cache", "Code Cache", "GPUCache", "GrShaderCache", "ShaderCache",
+            "Crashpad", "BrowserMetrics", "SingletonLock", "SingletonCookie",
+            "SingletonSocket", "LOCK", "lockfile"
+        )
+        shutil.copytree(source_profile, target_profile, ignore=ignored)
+        print("تم تجهيز نسخة عمل مستقلة من ملف Edge المحفوظ.")
+        print("الملف الأصلي لم يتم تعديله.")
+
+    if not os.path.isdir(target_profile):
+        raise RuntimeError("Automation profile is incomplete: " + target_profile)
+
     context = playwright.chromium.launch_persistent_context(
-        user_data_dir=user_data_dir,
+        user_data_dir=automation_dir,
         channel="msedge",
         headless=False,
         args=["--profile-directory=" + profile_name],
@@ -138,7 +165,7 @@ def open_investing_page(playwright):
         timezone_id="Asia/Riyadh",
     )
     page = context.pages[0] if context.pages else context.new_page()
-    return context, page
+    return context, page, profile_name
 
 
 def fetch_and_send(page, token):
@@ -225,7 +252,7 @@ def fetch_and_send(page, token):
 
 def main():
     print("AZZAM ECONOMIC CALENDAR — قارئ Investing.com")
-    token = getpass.getpass("أدخل BRIDGE_TOKEN (لن يظهر أثناء الكتابة): ").strip()
+    token = getpass.getpass("Enter BRIDGE_TOKEN (NOT your Investing.com password; input is hidden): ").strip()
     if not token:
         print("لم يتم إدخال الرمز؛ تم الإلغاء.")
         return 2
@@ -239,14 +266,14 @@ def main():
     try:
         with sync_playwright() as p:
             try:
-                context, page = open_investing_page(p)
+                context, page, profile_name = open_investing_page(p)
             except Exception as exc:
-                print("تعذر فتح Edge بملف المستخدم الحالي:", str(exc))
+                print("تعذر فتح Edge بملف العمل المنفصل:", str(exc))
                 print("أغلق جميع نوافذ Microsoft Edge ثم شغّل القارئ مجدداً.")
-                print("لن يتم إنشاء ملف دخول جديد أو طلب كلمة مرور Investing.com.")
+                print("ملف Edge الأصلي محفوظ؛ راجع رسالة الخطأ أعلاه.")
                 return 1
 
-            print("تم فتح Edge باستخدام آخر ملف مستخدم محفوظ: " + profile_name)
+            print("تم فتح Edge بنسخة العمل المأخوذة من آخر ملف مستخدم: " + profile_name)
             print("بدأ التحديث كل 5 دقائق. أوقفه باستخدام Ctrl+C.")
             try:
                 while True:
