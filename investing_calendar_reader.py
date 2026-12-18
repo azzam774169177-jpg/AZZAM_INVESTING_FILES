@@ -136,11 +136,10 @@ def open_investing_page(playwright):
 
     automation_dir = os.path.join(local_app_data, "AZZAM_Edge_Automation_Profile")
     target_profile = os.path.join(automation_dir, profile_name)
-    if not os.path.isdir(automation_dir):
+    if not os.path.isdir(target_profile):
         os.makedirs(automation_dir, exist_ok=True)
         if not os.path.isfile(local_state_path):
             raise RuntimeError("Original Edge Local State file was not found.")
-        shutil.copy2(local_state_path, os.path.join(automation_dir, "Local State"))
         source_profile = os.path.join(source_dir, profile_name)
         if not os.path.isdir(source_profile):
             raise RuntimeError("Last-used Edge profile folder was not found: " + profile_name)
@@ -149,7 +148,13 @@ def open_investing_page(playwright):
             "Crashpad", "BrowserMetrics", "SingletonLock", "SingletonCookie",
             "SingletonSocket", "LOCK", "lockfile"
         )
-        shutil.copytree(source_profile, target_profile, ignore=ignored)
+        try:
+            shutil.copy2(local_state_path, os.path.join(automation_dir, "Local State"))
+            shutil.copytree(source_profile, target_profile, ignore=ignored)
+        except Exception:
+            if os.path.isdir(target_profile):
+                shutil.rmtree(target_profile, ignore_errors=True)
+            raise
         print("تم تجهيز نسخة عمل مستقلة من ملف Edge المحفوظ.")
         print("الملف الأصلي لم يتم تعديله.")
 
