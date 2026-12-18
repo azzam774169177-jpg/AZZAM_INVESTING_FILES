@@ -221,12 +221,12 @@ def main():
     print("بدأ القارئ. سيحدّث التقويم كل 5 دقائق. أوقفه باستخدام Ctrl+C.")
     while True:
         try:
-            print("\\n[" + datetime.now().astimezone().isoformat(timespec="seconds") + "] فحص التقويم...")
+            print("\n[" + datetime.now().astimezone().isoformat(timespec="seconds") + "] فحص التقويم...")
             fetch_and_send(token)
             print("موعد الفحص التالي بعد 300 ثانية.")
             time.sleep(300)
         except KeyboardInterrupt:
-            print("\\nتم إيقاف قارئ التقويم.")
+            print("\nتم إيقاف قارئ التقويم.")
             return 0
         except Exception as exc:
             print("خطأ غير متوقع؛ الحماية تبقى fail-closed:", str(exc))
