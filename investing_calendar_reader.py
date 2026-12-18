@@ -88,9 +88,9 @@ EXTRACT_JS = r"""
     }
     const impactText = meta.join(' ').toLowerCase();
     let impact = null;
-    if (/high impact|high|3 bulls|three bulls|ثلاث.*(نجوم|ثيران)|تأثير مرتفع|مرتفع/.test(impactText)) impact = 'high';
-    else if (/medium impact|medium|2 bulls|two bulls|تأثير متوسط|متوسط/.test(impactText)) impact = 'medium';
-    else if (/low impact|low|1 bull|one bull|تأثير منخفض|منخفض/.test(impactText)) impact = 'low';
+    if (/★★★|★\s*★\s*★|high impact|high|3 bulls|three bulls|ثلاث.*(نجوم|ثيران)|تأثير مرتفع|مرتفع/.test(impactText)) impact = 'high';
+    else if (/★★(?!★)|★\s*★(?!\s*★)|medium impact|medium|2 bulls|two bulls|تأثير متوسط|متوسط/.test(impactText)) impact = 'medium';
+    else if (/★(?!★)|low impact|low|1 bull|one bull|تأثير منخفض|منخفض/.test(impactText)) impact = 'low';
     if (!impact) { unknownImpact++; continue; }
 
     const title = cells.find(x => x.length > 3 &&
@@ -165,7 +165,7 @@ def open_investing_page(playwright):
         user_data_dir=automation_dir,
         channel="msedge",
         headless=False,
-        args=["--profile-directory=" + profile_name],
+        args=["--profile-directory=" + profile_name, "--app-id=1lmlocdnkjgmjdioeaejkfmolckoaohc"],
         locale="en-US",
         timezone_id="Asia/Riyadh",
     )
@@ -175,8 +175,11 @@ def open_investing_page(playwright):
 
 def fetch_and_send(page, token):
     try:
-        page.goto(URL, wait_until="domcontentloaded", timeout=60000)
-        page.wait_for_timeout(9000)
+        if "investing.com" not in (page.url or "").lower():
+            page.goto(URL, wait_until="domcontentloaded", timeout=60000)
+            page.wait_for_timeout(9000)
+        else:
+            page.wait_for_timeout(1500)
         result = page.evaluate(EXTRACT_JS)
     except Exception as exc:
         print("تعذر قراءة تقويم Investing.com:", str(exc))
