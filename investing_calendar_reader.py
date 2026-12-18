@@ -165,7 +165,7 @@ def open_investing_page(playwright):
         user_data_dir=automation_dir,
         channel="msedge",
         headless=False,
-        args=["--profile-directory=" + profile_name, "--app-id=1lmlocdnkjgmjdioeaejkfmolckoaohc"],
+        args=["--profile-directory=" + profile_name],
         locale="en-US",
         timezone_id="Asia/Riyadh",
     )
