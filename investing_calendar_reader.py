@@ -122,11 +122,18 @@ def open_investing_page(playwright):
     if not local_app_data:
         raise RuntimeError("LOCALAPPDATA is unavailable; run this script from the VPS Windows desktop session.")
     user_data_dir = os.path.join(local_app_data, "Microsoft", "Edge", "User Data")
+    local_state_path = os.path.join(user_data_dir, "Local State")
+    profile_name = "Default"
+    try:
+        with open(local_state_path, "r", encoding="utf-8") as state_file:
+            profile_name = json.load(state_file).get("profile", {}).get("last_used", "Default")
+    except (OSError, ValueError, TypeError):
+        pass
     context = playwright.chromium.launch_persistent_context(
         user_data_dir=user_data_dir,
         channel="msedge",
         headless=True,
-        args=["--profile-directory=Default"],
+        args=["--profile-directory=" + profile_name],
         locale="en-US",
         timezone_id="Asia/Riyadh",
     )
@@ -239,7 +246,7 @@ def main():
                 print("لن يتم إنشاء ملف دخول جديد أو طلب كلمة مرور Investing.com.")
                 return 1
 
-            print("تم فتح Edge باستخدام ملف Default الحالي.")
+            print("تم فتح Edge باستخدام آخر ملف مستخدم محفوظ: " + profile_name)
             print("بدأ التحديث كل 5 دقائق. أوقفه باستخدام Ctrl+C.")
             try:
                 while True:
