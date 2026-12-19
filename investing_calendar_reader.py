@@ -105,12 +105,20 @@ EXTRACT_JS = r"""
     seen.add(key);
     out.push({time: iso, country, title: title.slice(0,180), impact});
   }
+  const bodyText = clean(document.body ? document.body.innerText : '');
+  const emptyState = /لا توجد أحداث لعرضها|لا توجد أحداث|no events to display|no events found/i.test(bodyText);
+  const calendarHeader = Array.from(document.querySelectorAll('table')).some(table => {
+    const h = clean(table.querySelector('thead')?.innerText || table.querySelector('tr')?.innerText || '');
+    return /وقت/.test(h) && /عملة/.test(h) && /حدث/.test(h) && /أهمية/.test(h);
+  });
   return {
     title: document.title,
     url: location.href,
     rowCount: rows.length,
     candidateRows,
     unknownImpact,
+    emptyState,
+    calendarHeader,
     events: out
   };
 }
@@ -222,16 +230,12 @@ def fetch_and_send(page, token):
     print("صفوف تبدو كأحداث:", result.get("candidateRows", 0))
     print("أحداث مؤرخة ومصنفة:", len(events))
     print("صفوف تأثيرها غير معروف:", result.get("unknownImpact", 0))
-
-    # Never send a blocked, empty, or partly unclassified page as a clean calendar.
-    if not events or result.get("unknownImpact", 0) > 0:
-        print("لم تُرسل بيانات: الصفحة فارغة أو بعض الأحداث/التأثيرات غير قابلة للتحقق.")
-        print("حماية الأخبار في AZZAM_AUTO تبقى fail-closed.")
-        return False
+    print("حالة لا توجد أحداث:", result.get("emptyState", False))
+    print("تم العثور على جدول التقويم:", result.get("calendarHeader", False))
 
     riyadh = ZoneInfo("Asia/Riyadh")
-    parsed_times = []
     normalized_events = []
+    parsed_times = []
     try:
         for event in events:
             dt = datetime.fromisoformat(str(event["time"]).replace("Z", "+00:00"))
@@ -250,18 +254,33 @@ def fetch_and_send(page, token):
         print("حماية الأخبار لم تتغير.")
         return False
 
-    # Coverage is bounded by the actual dates returned by the calendar rows.
-    # If those dates do not span the current moment, do not claim coverage.
-    first_day = min(x.date() for x in parsed_times)
-    last_day = max(x.date() for x in parsed_times)
-    coverage_start = datetime.combine(first_day, datetime.min.time(), tzinfo=riyadh)
-    coverage_end = datetime.combine(last_day + timedelta(days=1), datetime.min.time(), tzinfo=riyadh)
     now_riyadh = datetime.now(riyadh)
-    if not (coverage_start <= now_riyadh <= coverage_end):
-        print("لم تُرسل البيانات: التواريخ المستخرجة لا تثبت تغطية الوقت الحالي.")
-        print("نطاق الأحداث:", coverage_start.isoformat(), "إلى", coverage_end.isoformat())
-        print("حماية الأخبار لم تتغير.")
-        return False
+    if not events:
+        # Accept zero events only when Investing.com explicitly renders its
+        # no-events message and the economic-calendar header is present.
+        if not (result.get("emptyState") and result.get("calendarHeader")
+                and result.get("url", "").startswith(URL)):
+            print("لم تُرسل بيانات: لا يوجد دليل كافٍ على أن التقويم حمّل حالة صفر أخبار.")
+            print("حماية الأخبار في AZZAM_AUTO تبقى fail-closed.")
+            return False
+        coverage_start = datetime.combine(now_riyadh.date(), datetime.min.time(), tzinfo=riyadh)
+        coverage_end = coverage_start + timedelta(days=1)
+        print("تم التحقق من رسالة التقويم الرسمية: لا توجد أحداث لليوم.")
+    else:
+        if result.get("unknownImpact", 0) > 0:
+            print("لم تُرسل بيانات: توجد أحداث لم يمكن تصنيف تأثيرها.")
+            print("حماية الأخبار في AZZAM_AUTO تبقى fail-closed.")
+            return False
+        # Coverage is bounded by the actual dates returned by the calendar rows.
+        first_day = min(x.date() for x in parsed_times)
+        last_day = max(x.date() for x in parsed_times)
+        coverage_start = datetime.combine(first_day, datetime.min.time(), tzinfo=riyadh)
+        coverage_end = datetime.combine(last_day + timedelta(days=1), datetime.min.time(), tzinfo=riyadh)
+        if not (coverage_start <= now_riyadh <= coverage_end):
+            print("لم تُرسل البيانات: التواريخ المستخرجة لا تثبت تغطية الوقت الحالي.")
+            print("نطاق الأحداث:", coverage_start.isoformat(), "إلى", coverage_end.isoformat())
+            print("حماية الأخبار لم تتغير.")
+            return False
 
     payload = {
         "source": "investing.com",
