@@ -138,21 +138,26 @@ def open_investing_page(playwright):
 
     automation_dir = os.path.join(local_app_data, "AZZAM_Edge_Automation_Profile")
     target_profile = os.path.join(automation_dir, profile_name)
-    if not os.path.isdir(target_profile):
-        os.makedirs(automation_dir, exist_ok=True)
-        if not os.path.isfile(local_state_path):
-            raise RuntimeError("Original Edge Local State file was not found.")
-        source_profile = os.path.join(source_dir, profile_name)
-        if not os.path.isdir(source_profile):
-            raise RuntimeError("Last-used Edge profile folder was not found: " + profile_name)
-        ignored = shutil.ignore_patterns(
-            "Cache", "Code Cache", "GPUCache", "GrShaderCache", "ShaderCache",
-            "Crashpad", "BrowserMetrics", "SingletonLock", "SingletonCookie",
-            "SingletonSocket", "LOCK", "lockfile"
-        )
-        shutil.copy2(local_state_path, os.path.join(automation_dir, "Local State"))
-        shutil.copytree(source_profile, target_profile, ignore=ignored)
-        print("تم تجهيز نسخة مستقلة من ملف Edge الأصلي.")
+    if not os.path.isfile(local_state_path):
+        raise RuntimeError("Original Edge Local State file was not found.")
+    source_profile = os.path.join(source_dir, profile_name)
+    if not os.path.isdir(source_profile):
+        raise RuntimeError("Last-used Edge profile folder was not found: " + profile_name)
+
+    # Refresh the isolated copy from the user's current Edge profile each run.
+    # The original Edge profile is never modified.
+    if os.path.isdir(automation_dir):
+        shutil.rmtree(automation_dir, ignore_errors=True)
+    os.makedirs(automation_dir, exist_ok=True)
+    ignored = shutil.ignore_patterns(
+        "Cache", "Code Cache", "GPUCache", "GrShaderCache", "ShaderCache",
+        "Crashpad", "BrowserMetrics", "SingletonLock", "SingletonCookie",
+        "SingletonSocket", "LOCK", "lockfile"
+    )
+    shutil.copy2(local_state_path, os.path.join(automation_dir, "Local State"))
+    shutil.copytree(source_profile, target_profile, ignore=ignored)
+    print("تم تحديث نسخة العمل من ملف Edge الحالي.")
+    print("ملف Edge الأصلي لم يتم تعديله.")
 
     edge_path = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
     if not os.path.isfile(edge_path):
