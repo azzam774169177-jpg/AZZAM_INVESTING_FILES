@@ -154,9 +154,9 @@ def open_investing_page(playwright):
         shutil.copytree(source_profile, target_profile, ignore=ignored)
         print("تم تجهيز نسخة مستقلة من ملف Edge الأصلي.")
 
-    edge_path = r"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"
+    edge_path = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
     if not os.path.isfile(edge_path):
-        edge_path = r"C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe"
+        edge_path = r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"
     if not os.path.isfile(edge_path):
         raise RuntimeError("Microsoft Edge executable was not found.")
 
