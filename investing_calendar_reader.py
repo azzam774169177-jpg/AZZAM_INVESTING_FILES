@@ -106,7 +106,7 @@ EXTRACT_JS = r"""
     out.push({time: iso, country, title: title.slice(0,180), impact});
   }
   const bodyText = clean(document.body ? document.body.innerText : '');
-  const emptyState = /لا توجد أحداث لعرضها|لا توجد أحداث|no events to display|no events found/i.test(bodyText);
+  const emptyState = /لا يوجد حدث مدرج|لا توجد أحداث لعرضها|لا توجد أحداث|no events to display|no events found/i.test(bodyText);
   const calendarHeader = Array.from(document.querySelectorAll('table')).some(table => {
     const h = clean(table.querySelector('thead')?.innerText || table.querySelector('tr')?.innerText || '');
     return /وقت/.test(h) && /عملة/.test(h) && /حدث/.test(h) && /أهمية/.test(h);
