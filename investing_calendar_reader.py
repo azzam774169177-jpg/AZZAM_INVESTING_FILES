@@ -118,12 +118,14 @@ EXTRACT_JS = r"""
 
 
 def open_investing_page(playwright):
-    # Edge forbids remote debugging against its normal User Data directory.
-    # Seed a dedicated automation profile from the last-used Windows profile,
-    # then keep that automation copy persistent so its cookies remain available.
+    # Use a dedicated copy of the last-used Edge profile, launched with local CDP.
+    # This avoids touching/locking the user's original Edge profile.
+    import subprocess
+    import urllib.request
+
     local_app_data = os.environ.get("LOCALAPPDATA")
     if not local_app_data:
-        raise RuntimeError("LOCALAPPDATA is unavailable; run this script from the VPS Windows desktop session.")
+        raise RuntimeError("LOCALAPPDATA is unavailable; run from the Windows desktop session.")
 
     source_dir = os.path.join(local_app_data, "Microsoft", "Edge", "User Data")
     local_state_path = os.path.join(source_dir, "Local State")
@@ -148,28 +150,52 @@ def open_investing_page(playwright):
             "Crashpad", "BrowserMetrics", "SingletonLock", "SingletonCookie",
             "SingletonSocket", "LOCK", "lockfile"
         )
+        shutil.copy2(local_state_path, os.path.join(automation_dir, "Local State"))
+        shutil.copytree(source_profile, target_profile, ignore=ignored)
+        print("تم تجهيز نسخة مستقلة من ملف Edge الأصلي.")
+
+    edge_path = r"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"
+    if not os.path.isfile(edge_path):
+        edge_path = r"C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe"
+    if not os.path.isfile(edge_path):
+        raise RuntimeError("Microsoft Edge executable was not found.")
+
+    debug_url = "http://127.0.0.1:9222/json/version"
+    try:
+        with urllib.request.urlopen(debug_url, timeout=2) as response:
+            response.read()
+    except Exception:
+        subprocess.Popen([
+            edge_path,
+            "--remote-debugging-address=127.0.0.1",
+            "--remote-debugging-port=9222",
+            "--user-data-dir=" + automation_dir,
+            "--profile-directory=" + profile_name,
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--app=" + URL,
+        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    browser = None
+    last_error = None
+    for _ in range(30):
         try:
-            shutil.copy2(local_state_path, os.path.join(automation_dir, "Local State"))
-            shutil.copytree(source_profile, target_profile, ignore=ignored)
-        except Exception:
-            if os.path.isdir(target_profile):
-                shutil.rmtree(target_profile, ignore_errors=True)
-            raise
-        print("تم تجهيز نسخة عمل مستقلة من ملف Edge المحفوظ.")
-        print("الملف الأصلي لم يتم تعديله.")
+            browser = playwright.chromium.connect_over_cdp("http://127.0.0.1:9222", timeout=3000)
+            break
+        except Exception as exc:
+            last_error = exc
+            time.sleep(1)
+    if browser is None:
+        raise RuntimeError("Could not connect to Edge CDP on port 9222: " + str(last_error))
 
-    if not os.path.isdir(target_profile):
-        raise RuntimeError("Automation profile is incomplete: " + target_profile)
-
-    context = playwright.chromium.launch_persistent_context(
-        user_data_dir=automation_dir,
-        channel="msedge",
-        headless=False,
-        args=["--profile-directory=" + profile_name],
-        locale="en-US",
-        timezone_id="Asia/Riyadh",
-    )
-    page = context.pages[0] if context.pages else context.new_page()
+    if not browser.contexts:
+        raise RuntimeError("Edge CDP connected but no browser context was found.")
+    context = browser.contexts[0]
+    pages = context.pages
+    page = next((p for p in pages if "investing.com" in (p.url or "").lower()), None)
+    if page is None:
+        page = pages[0] if pages else context.new_page()
+        page.goto(URL, wait_until="domcontentloaded", timeout=60000)
     return context, page, profile_name
 
 
@@ -293,7 +319,7 @@ def main():
                 print("\nتم إيقاف قارئ التقويم.")
                 return 0
             finally:
-                context.close()
+                pass  # Keep the Edge Investing.com window open after stopping the reader.
     except Exception as exc:
         print("توقف القارئ؛ الحماية تبقى fail-closed:", str(exc))
         return 1
