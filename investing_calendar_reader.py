@@ -105,8 +105,27 @@ EXTRACT_JS = r"""
     seen.add(key);
     out.push({time: iso, country, title: title.slice(0,180), impact});
   }
-  const bodyText = clean(document.body ? document.body.innerText : '');
-  const emptyState = /لا يوجد حدث مدرج|لا توجد أحداث لعرضها|لا توجد أحداث|no events to display|no events found/i.test(bodyText);
+  // Read visible text from the full document, including nested shadow roots.
+  // Investing.com may render the empty-state message outside the ordinary body text.
+  const textParts = [];
+  const collectText = root => {
+    if (!root) return;
+    if (root.nodeType === Node.ELEMENT_NODE) {
+      const el = root;
+      if (el.innerText) textParts.push(el.innerText);
+      if (el.getAttribute) {
+        textParts.push(el.getAttribute('aria-label') || '');
+        textParts.push(el.getAttribute('title') || '');
+      }
+      if (el.shadowRoot) collectText(el.shadowRoot);
+    } else if (root.nodeType === Node.TEXT_NODE && root.nodeValue) {
+      textParts.push(root.nodeValue);
+    }
+    for (const child of Array.from(root.childNodes || [])) collectText(child);
+  };
+  collectText(document.documentElement);
+  const bodyText = clean(textParts.join(' ')).replace(/[\u0640\u064B-\u065F\u0670]/g, '');
+  const emptyState = /لا\\s*يوجد\\s*حدث\\s*مدرج|لا\\s*توجد\\s*أحداث(?:\\s*لعرضها)?|no\\s*events\\s*(?:to\\s*display|found)/i.test(bodyText);
   const calendarHeader = Array.from(document.querySelectorAll('table')).some(table => {
     const h = clean(table.querySelector('thead')?.innerText || table.querySelector('tr')?.innerText || '');
     return /وقت/.test(h) && /عملة/.test(h) && /حدث/.test(h) && /أهمية/.test(h);
