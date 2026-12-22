@@ -9,6 +9,7 @@ import sys
 import time
 import os
 import shutil
+import subprocess
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
 from urllib.request import Request, urlopen
@@ -144,7 +145,11 @@ EXTRACT_JS = r"""
 """
 
 
+EDGE_PROCESS = None
+
+
 def open_investing_page(playwright):
+    global EDGE_PROCESS
     # Use a dedicated copy of the last-used Edge profile, launched with local CDP.
     # This avoids touching/locking the user's original Edge profile.
     import subprocess
@@ -192,15 +197,11 @@ def open_investing_page(playwright):
     if not os.path.isfile(edge_path):
         raise RuntimeError("Microsoft Edge executable was not found.")
 
-    debug_url = "http://127.0.0.1:9222/json/version"
-    try:
-        with urllib.request.urlopen(debug_url, timeout=2) as response:
-            response.read()
-    except Exception:
-        subprocess.Popen([
+    debug_url = "http://127.0.0.1:9223/json/version"
+    EDGE_PROCESS = subprocess.Popen([
             edge_path,
             "--remote-debugging-address=127.0.0.1",
-            "--remote-debugging-port=9222",
+            "--remote-debugging-port=9223",
             "--user-data-dir=" + automation_dir,
             "--profile-directory=" + profile_name,
             "--no-first-run",
@@ -212,7 +213,7 @@ def open_investing_page(playwright):
     last_error = None
     for _ in range(30):
         try:
-            browser = playwright.chromium.connect_over_cdp("http://127.0.0.1:9222", timeout=3000)
+            browser = playwright.chromium.connect_over_cdp("http://127.0.0.1:9223", timeout=3000)
             break
         except Exception as exc:
             last_error = exc
@@ -228,7 +229,7 @@ def open_investing_page(playwright):
     if page is None:
         page = pages[0] if pages else context.new_page()
         page.goto(URL, wait_until="domcontentloaded", timeout=60000)
-    return context, page, profile_name
+    return context, page, profile_name, browser
 
 
 def fetch_and_send(page, token):
@@ -328,45 +329,62 @@ def fetch_and_send(page, token):
 
 
 def main():
-    print("AZZAM ECONOMIC CALENDAR — قارئ Investing.com")
-    token = getpass.getpass("Enter BRIDGE_TOKEN (NOT your Investing.com password; input is hidden): ").strip()
-    if not token:
-        print("لم يتم إدخال الرمز؛ تم الإلغاء.")
-        return 2
-
+    global EDGE_PROCESS
+    base = os.path.dirname(os.path.abspath(__file__))
+    stop_file = os.path.join(base, '.azzam_reader.stop')
+    pid_file = os.path.join(base, '.azzam_reader.pid')
+    print('AZZAM ECONOMIC CALENDAR — قارئ Investing.com')
+    token = getpass.getpass('Enter BRIDGE_TOKEN (NOT your Investing.com password; input is hidden): ').strip()
+    if not token: return 2
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
-        print("Playwright غير مثبت. شغّل RUN_INVESTING_READER.bat أولاً.")
-        return 2
-
+        print('Playwright غير مثبت.'); return 2
+    with open(pid_file, 'w', encoding='ascii') as pf: pf.write(str(os.getpid()))
+    browser = None
     try:
         with sync_playwright() as p:
+            while not os.path.exists(stop_file):
+                try:
+                    context, page, profile_name, browser = open_investing_page(p)
+                    print('تم تشغيل Edge المعزول. ملف العمل:', profile_name)
+                    while not os.path.exists(stop_file):
+                        print('\\n[' + datetime.now().astimezone().isoformat(timespec='seconds') + '] فحص التقويم...')
+                        fetch_and_send(page, token)
+                        for _ in range(300):
+                            if os.path.exists(stop_file): break
+                            time.sleep(1)
+                except KeyboardInterrupt: break
+                except Exception as exc:
+                    print('تعطل القارئ أو Edge؛ إعادة المحاولة تلقائياً:', str(exc))
+                    for _ in range(15):
+                        if os.path.exists(stop_file): break
+                        time.sleep(1)
+                finally:
+                    try:
+                        if browser: browser.close()
+                    except Exception: pass
+                    browser = None
+                    if EDGE_PROCESS is not None:
+                        try:
+                            if EDGE_PROCESS.poll() is None:
+                                EDGE_PROCESS.terminate()
+                                try: EDGE_PROCESS.wait(timeout=8)
+                                except Exception: EDGE_PROCESS.kill()
+                        except Exception: pass
+                        EDGE_PROCESS = None
+        print('تم إيقاف قارئ التقويم.'); return 0
+    finally:
+        try:
+            if browser: browser.close()
+        except Exception: pass
+        if EDGE_PROCESS is not None:
             try:
-                context, page, profile_name = open_investing_page(p)
-            except Exception as exc:
-                print("تعذر فتح Edge بملف العمل المنفصل:", str(exc))
-                print("أغلق جميع نوافذ Microsoft Edge ثم شغّل القارئ مجدداً.")
-                print("ملف Edge الأصلي محفوظ؛ راجع رسالة الخطأ أعلاه.")
-                return 1
+                if EDGE_PROCESS.poll() is None: EDGE_PROCESS.terminate()
+            except Exception: pass
+            EDGE_PROCESS = None
+        try: os.remove(pid_file)
+        except OSError: pass
 
-            print("تم فتح Edge بنسخة العمل المأخوذة من آخر ملف مستخدم: " + profile_name)
-            print("بدأ التحديث كل 5 دقائق. أوقفه باستخدام Ctrl+C.")
-            try:
-                while True:
-                    print("\n[" + datetime.now().astimezone().isoformat(timespec="seconds") + "] فحص التقويم...")
-                    fetch_and_send(page, token)
-                    print("موعد الفحص التالي بعد 300 ثانية.")
-                    time.sleep(300)
-            except KeyboardInterrupt:
-                print("\nتم إيقاف قارئ التقويم.")
-                return 0
-            finally:
-                pass  # Keep the Edge Investing.com window open after stopping the reader.
-    except Exception as exc:
-        print("توقف القارئ؛ الحماية تبقى fail-closed:", str(exc))
-        return 1
-
-
-if __name__ == "__main__":
+if __name__ == '__main__':
     sys.exit(main())
