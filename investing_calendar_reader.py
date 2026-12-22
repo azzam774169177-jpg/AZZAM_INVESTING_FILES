@@ -126,7 +126,7 @@ EXTRACT_JS = r"""
   };
   collectText(document.documentElement);
   const bodyText = clean(textParts.join(' ')).replace(/[\u0640\u064B-\u065F\u0670]/g, '');
-  const emptyState = /لا\\s*يوجد\\s*حدث\\s*مدرج|لا\\s*توجد\\s*أحداث(?:\\s*لعرضها)?|no\\s*events\\s*(?:to\\s*display|found)/i.test(bodyText);
+  const emptyState = /لا\s*يوجد\s*حدث\s*مدرج|لا\s*توجد\s*أحداث(?:\s*لعرضها)?|no\s*events\s*(?:to\s*display|found)/i.test(bodyText);
   const calendarHeader = Array.from(document.querySelectorAll('table')).some(table => {
     const h = clean(table.querySelector('thead')?.innerText || table.querySelector('tr')?.innerText || '');
     return /وقت/.test(h) && /عملة/.test(h) && /حدث/.test(h) && /أهمية/.test(h);
